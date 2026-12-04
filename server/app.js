@@ -65,102 +65,62 @@ if (process.env.NODE_ENV === "production") {
 }
 
 // CORS - MUST BE FIRST, before any other middleware
-// Completely open CORS - Allow ALL origins (* equivalent)
-// Note: Browser doesn't allow literal '*' with credentials, so we use function that allows all
-console.log(
-  "🌐 CORS: Completely open - Allowing ALL origins (* equivalent), methods, and headers"
-);
+// Restrict origins to an explicit allowlist of trusted origins
+const normalizeOrigin = (origin) =>
+  typeof origin === "string" ? origin.trim().replace(/\/+$/, "") : "";
 
-// Manual CORS headers as fallback (before CORS middleware)
-// This ensures CORS works even if cors middleware fails
-app.use((req, res, next) => {
-  // Get the origin from request - allow ANY origin (equivalent to *)
-  const origin = req.headers.origin;
+const buildAllowedOrigins = () => {
+  const origins = new Set(["https://niloyinventory.vercel.app"]);
 
-  // Set CORS headers manually - Allow ALL origins
-  // When origin exists, use it (required for credentials)
-  // When no origin, use '*' (for non-browser requests)
-  if (origin) {
-    // Allow this specific origin (effectively allows ALL origins via function)
-    res.header("Access-Control-Allow-Origin", origin);
-  } else {
-    // No origin header (non-browser request) - allow all
-    res.header("Access-Control-Allow-Origin", "*");
+  if (process.env.CORS_ORIGINS) {
+    process.env.CORS_ORIGINS.split(",").forEach((entry) => {
+      const normalized = normalizeOrigin(entry);
+      if (normalized) origins.add(normalized);
+    });
   }
 
-  res.header("Access-Control-Allow-Credentials", "true");
-  res.header(
-    "Access-Control-Allow-Methods",
-    "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD, CONNECT, TRACE"
-  );
-  // Explicitly allow ALL common headers including cache-control
-  res.header(
-    "Access-Control-Allow-Headers",
-    [
-      "Content-Type",
-      "Authorization",
-      "X-Requested-With",
-      "Accept",
-      "Origin",
-      "Access-Control-Request-Method",
-      "Access-Control-Request-Headers",
-      "Cookie",
-      "Set-Cookie",
-      "X-Forwarded-For",
-      "Cache-Control",
-      "Pragma",
-      "Expires",
-      "If-Modified-Since",
-      "If-None-Match",
-      "X-Client-IP",
-      "User-Agent",
-      "Referer",
-      "Accept-Language",
-      "Accept-Encoding",
-      "Connection",
-      "Host",
-    ].join(", ")
-  );
-  res.header("Access-Control-Expose-Headers", "*"); // Expose all headers
-  res.header("Access-Control-Max-Age", "86400");
+  [
+    process.env.FRONTEND_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+  ].forEach((entry) => {
+    const normalized = normalizeOrigin(entry);
+    if (normalized) origins.add(normalized);
+  });
 
-  // Log for debugging
   if (process.env.NODE_ENV !== "production") {
-    console.log(
-      `✅ CORS: Allowing ${origin || "no-origin"} - ${req.method} ${req.path}`
-    );
+    [
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      "http://localhost:3001",
+      "http://127.0.0.1:3001",
+      `http://localhost:${process.env.PORT || 3000}`,
+    ].forEach((entry) => origins.add(normalizeOrigin(entry)));
   }
 
-  // Handle preflight requests
-  if (req.method === "OPTIONS") {
-    return res.status(204).end();
-  }
+  return origins;
+};
 
-  next();
-});
+const allowedOrigins = buildAllowedOrigins();
 
-// CORS middleware - Completely open (allows ALL origins like *)
 app.use(
   cors({
     origin: function (origin, callback) {
-      // Allow ALL origins - equivalent to '*' but works with credentials
-      // This function is called for each request and allows any origin
-      console.log(`🌐 CORS: Allowing origin: ${origin || "no-origin"}`);
-      return callback(null, true); // Allow all origins
+      // Allow same-origin / non-browser requests with no Origin header
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      const normalized = normalizeOrigin(origin);
+      if (allowedOrigins.has(normalized)) {
+        return callback(null, true);
+      }
+
+      console.warn(`[CORS] Blocked untrusted origin: ${origin}`);
+      return callback(null, false);
     },
-    credentials: true, // Allow cookies and credentials
-    methods: [
-      "GET",
-      "POST",
-      "PUT",
-      "PATCH",
-      "DELETE",
-      "OPTIONS",
-      "HEAD",
-      "CONNECT",
-      "TRACE",
-    ],
-    // Explicitly list ALL headers - '*' doesn't work in some CORS implementations
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allowedHeaders: [
       "Content-Type",
       "Authorization",
@@ -170,22 +130,14 @@ app.use(
       "Access-Control-Request-Method",
       "Access-Control-Request-Headers",
       "Cookie",
-      "Set-Cookie",
-      "X-Forwarded-For",
-      "Cache-Control", // This was missing!
+      "Cache-Control",
       "Pragma",
       "Expires",
       "If-Modified-Since",
       "If-None-Match",
-      "X-Client-IP",
-      "User-Agent",
-      "Referer",
       "Accept-Language",
-      "Accept-Encoding",
-      "Connection",
-      "Host",
     ],
-    exposedHeaders: "*", // Expose all headers
+    exposedHeaders: ["Content-Length", "Content-Type"],
     maxAge: 86400,
     preflightContinue: false,
     optionsSuccessStatus: 204,

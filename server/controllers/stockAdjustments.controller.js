@@ -2,6 +2,36 @@ const StockAdjustment = require("../models/StockAdjustment");
 const Item = require("../models/Item");
 const StockMovement = require("../models/StockMovement");
 
+const applyAtomicItemQuantityDelta = async (itemId, delta) => {
+  const filter =
+    delta < 0
+      ? { _id: itemId, quantity: { $gte: Math.abs(delta) } }
+      : { _id: itemId };
+
+  return Item.findOneAndUpdate(
+    filter,
+    [
+      {
+        $set: {
+          quantity: { $add: ["$quantity", delta] },
+          available_quantity: {
+            $max: [
+              0,
+              {
+                $subtract: [
+                  { $add: ["$quantity", delta] },
+                  { $ifNull: ["$reserved_quantity", 0] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+    { new: true }
+  );
+};
+
 /**
  * Get all stock adjustments with filtering and pagination
  */
@@ -105,6 +135,7 @@ exports.getAdjustmentById = async (req, res) => {
  */
 exports.createAdjustment = async (req, res) => {
   try {
+    const actorId = req.user.user_id || req.user._id;
     const {
       item_id,
       adjustment_type,
@@ -115,24 +146,47 @@ exports.createAdjustment = async (req, res) => {
       auto_approve,
     } = req.body;
 
-    // Validate item exists
-    const item = await Item.findById(item_id);
-    if (!item) {
-      return res.status(404).json({
+    const numericQty = Number(quantity);
+    if (!Number.isFinite(numericQty) || numericQty <= 0) {
+      return res.status(400).json({
         success: false,
-        message: "Item not found",
+        message: "Quantity must be a positive number",
       });
     }
 
-    // Calculate before and after quantities
-    const before_quantity = item.quantity || 0;
+    const delta = adjustment_type === "increase" ? numericQty : -numericQty;
+    const isAutoApproved = Boolean(auto_approve && req.user.role === "admin");
+
+    let before_quantity;
     let after_quantity;
 
-    if (adjustment_type === "increase") {
-      after_quantity = before_quantity + quantity;
+    if (isAutoApproved) {
+      const updatedItem = await applyAtomicItemQuantityDelta(item_id, delta);
+      if (!updatedItem) {
+        const existingItem = await Item.findById(item_id);
+        if (!existingItem) {
+          return res.status(404).json({
+            success: false,
+            message: "Item not found",
+          });
+        }
+        return res.status(400).json({
+          success: false,
+          message: "Adjustment would result in negative inventory",
+        });
+      }
+      after_quantity = updatedItem.quantity;
+      before_quantity = after_quantity - delta;
     } else {
-      // decrease
-      after_quantity = before_quantity - quantity;
+      const item = await Item.findById(item_id);
+      if (!item) {
+        return res.status(404).json({
+          success: false,
+          message: "Item not found",
+        });
+      }
+      before_quantity = item.quantity || 0;
+      after_quantity = before_quantity + delta;
       if (after_quantity < 0) {
         return res.status(400).json({
           success: false,
@@ -145,33 +199,30 @@ exports.createAdjustment = async (req, res) => {
     const adjustment = await StockAdjustment.create({
       item_id,
       adjustment_type,
-      quantity,
+      quantity: numericQty,
       reason,
       notes,
       location_id,
-      adjusted_by: req.user._id,
+      adjusted_by: actorId,
       before_quantity,
       after_quantity,
-      status:
-        auto_approve && req.user.role === "admin" ? "approved" : "pending",
-      approved_by:
-        auto_approve && req.user.role === "admin" ? req.user._id : null,
+      status: isAutoApproved ? "approved" : "pending",
+      approved_by: isAutoApproved ? actorId : null,
     });
 
-    // If auto-approved (admin only), update item quantity immediately
-    if (auto_approve && req.user.role === "admin") {
-      await Item.findByIdAndUpdate(item_id, {
-        quantity: after_quantity,
-      });
-
-      // Create stock movement record
+    // If auto-approved (admin only), record stock movement immediately
+    if (isAutoApproved) {
       await StockMovement.create({
         item_id,
-        movement_type: "adjustment",
-        quantity: adjustment_type === "increase" ? quantity : -quantity,
-        reference_type: "stock_adjustment",
+        movement_type:
+          adjustment_type === "increase"
+            ? "adjustment_increase"
+            : "adjustment_decrease",
+        quantity: numericQty,
+        reference_type: "adjustment",
         reference_id: adjustment._id,
-        user_id: req.user._id,
+        performed_by: actorId,
+        balance_after: after_quantity,
         notes: `Stock adjustment: ${reason} - ${notes || ""}`,
       });
     }
@@ -185,7 +236,7 @@ exports.createAdjustment = async (req, res) => {
     res.status(201).json({
       success: true,
       data: populatedAdjustment,
-      message: auto_approve
+      message: isAutoApproved
         ? "Stock adjustment created and applied"
         : "Stock adjustment created and pending approval",
     });
@@ -204,51 +255,73 @@ exports.createAdjustment = async (req, res) => {
  */
 exports.approveAdjustment = async (req, res) => {
   try {
-    const adjustment = await StockAdjustment.findById(req.params.id);
+    const actorId = req.user.user_id || req.user._id;
+
+    // Atomically claim pending adjustment to prevent duplicate concurrent approvals
+    const adjustment = await StockAdjustment.findOneAndUpdate(
+      { _id: req.params.id, status: "pending" },
+      { $set: { status: "approved", approved_by: actorId } },
+      { new: true }
+    );
 
     if (!adjustment) {
-      return res.status(404).json({
-        success: false,
-        message: "Stock adjustment not found",
-      });
-    }
-
-    if (adjustment.status !== "pending") {
+      const existing = await StockAdjustment.findById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Stock adjustment not found",
+        });
+      }
       return res.status(400).json({
         success: false,
-        message: `Adjustment is already ${adjustment.status}`,
+        message: `Adjustment is already ${existing.status}`,
       });
     }
 
-    // Update item quantity
-    const item = await Item.findById(adjustment.item_id);
-    if (!item) {
-      return res.status(404).json({
+    const delta =
+      adjustment.adjustment_type === "increase"
+        ? adjustment.quantity
+        : -adjustment.quantity;
+
+    const updatedItem = await applyAtomicItemQuantityDelta(
+      adjustment.item_id,
+      delta
+    );
+
+    if (!updatedItem) {
+      // Revert claim so adjustment stays pending
+      await StockAdjustment.findByIdAndUpdate(adjustment._id, {
+        $set: { status: "pending", approved_by: null },
+      });
+      const existingItem = await Item.findById(adjustment.item_id);
+      if (!existingItem) {
+        return res.status(404).json({
+          success: false,
+          message: "Item not found",
+        });
+      }
+      return res.status(400).json({
         success: false,
-        message: "Item not found",
+        message: "Insufficient inventory to approve this decrease adjustment",
       });
     }
 
-    await Item.findByIdAndUpdate(adjustment.item_id, {
-      quantity: adjustment.after_quantity,
-    });
-
-    // Update adjustment status
-    adjustment.status = "approved";
-    adjustment.approved_by = req.user._id;
+    adjustment.before_quantity = updatedItem.quantity - delta;
+    adjustment.after_quantity = updatedItem.quantity;
     await adjustment.save();
 
     // Create stock movement record
     await StockMovement.create({
       item_id: adjustment.item_id,
-      movement_type: "adjustment",
-      quantity:
+      movement_type:
         adjustment.adjustment_type === "increase"
-          ? adjustment.quantity
-          : -adjustment.quantity,
-      reference_type: "stock_adjustment",
+          ? "adjustment_increase"
+          : "adjustment_decrease",
+      quantity: adjustment.quantity,
+      reference_type: "adjustment",
       reference_id: adjustment._id,
-      user_id: req.user._id,
+      performed_by: actorId,
+      balance_after: updatedItem.quantity,
       notes: `Stock adjustment approved: ${adjustment.reason}`,
     });
 
@@ -279,30 +352,46 @@ exports.approveAdjustment = async (req, res) => {
  */
 exports.rejectAdjustment = async (req, res) => {
   try {
+    const actorId = req.user.user_id || req.user._id;
     const { rejection_reason } = req.body;
 
-    const adjustment = await StockAdjustment.findById(req.params.id);
-
-    if (!adjustment) {
+    const existing = await StockAdjustment.findById(req.params.id);
+    if (!existing) {
       return res.status(404).json({
         success: false,
         message: "Stock adjustment not found",
       });
     }
 
-    if (adjustment.status !== "pending") {
+    if (existing.status !== "pending") {
       return res.status(400).json({
         success: false,
-        message: `Adjustment is already ${adjustment.status}`,
+        message: `Adjustment is already ${existing.status}`,
       });
     }
 
-    adjustment.status = "rejected";
-    adjustment.approved_by = req.user._id;
-    adjustment.notes = `${adjustment.notes || ""}\nREJECTION REASON: ${
+    const updatedNotes = `${existing.notes || ""}\nREJECTION REASON: ${
       rejection_reason || "No reason provided"
     }`;
-    await adjustment.save();
+
+    const adjustment = await StockAdjustment.findOneAndUpdate(
+      { _id: req.params.id, status: "pending" },
+      {
+        $set: {
+          status: "rejected",
+          approved_by: actorId,
+          notes: updatedNotes,
+        },
+      },
+      { new: true }
+    );
+
+    if (!adjustment) {
+      return res.status(400).json({
+        success: false,
+        message: "Adjustment was already processed by another request",
+      });
+    }
 
     const populatedAdjustment = await StockAdjustment.findById(adjustment._id)
       .populate("item_id", "name sku category")

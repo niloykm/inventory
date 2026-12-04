@@ -513,14 +513,14 @@ export function InventoryLedger({
             <Table className="w-full text-xs">
               <TableHeader className="bg-zinc-50/90 dark:bg-zinc-900/70 sticky top-0 z-10 border-b border-zinc-200 dark:border-zinc-800 backdrop-blur-xs">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-9 px-3 py-2.5">
+                  <TableHead className="w-8 px-1.5 2xl:px-2.5 py-2.5">
                     <Checkbox
                       checked={isAllSelected}
                       onCheckedChange={handleSelectAll}
                       aria-label="Select all visible inventory rows"
                     />
                   </TableHead>
-                  <TableHead className="py-2.5 px-3">
+                  <TableHead className="py-2.5 px-1.5 2xl:px-2.5">
                     <button
                       type="button"
                       onClick={() => handleSort("sku")}
@@ -530,20 +530,20 @@ export function InventoryLedger({
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </TableHead>
-                  <TableHead className="font-medium uppercase tracking-wider text-[11px] text-zinc-600 dark:text-zinc-400 py-2.5 px-3">
+                  <TableHead className="font-medium uppercase tracking-wider text-[11px] text-zinc-600 dark:text-zinc-400 py-2.5 px-1.5 2xl:px-2.5">
                     Hub
                   </TableHead>
-                  <TableHead className="py-2.5 px-3 text-right">
+                  <TableHead className="py-2.5 px-1.5 2xl:px-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => handleSort("onHand")}
                       className="inline-flex items-center justify-end gap-1 font-medium uppercase tracking-wider text-[11px] text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                     >
-                      On Hand / Res / Avail
+                      Stock (OH/Av)
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </TableHead>
-                  <TableHead className="py-2.5 px-3 text-right">
+                  <TableHead className="hidden 2xl:table-cell py-2.5 px-2 2xl:px-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => handleSort("reorderPoint")}
@@ -553,7 +553,7 @@ export function InventoryLedger({
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </TableHead>
-                  <TableHead className="py-2.5 px-3 text-right">
+                  <TableHead className="py-2.5 px-1.5 2xl:px-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => handleSort("unitCost")}
@@ -563,11 +563,11 @@ export function InventoryLedger({
                       <ArrowUpDown className="h-3 w-3" />
                     </button>
                   </TableHead>
-                  <TableHead className="font-medium uppercase tracking-wider text-[11px] text-zinc-600 dark:text-zinc-400 py-2.5 px-3">
+                  <TableHead className="font-medium uppercase tracking-wider text-[11px] text-zinc-600 dark:text-zinc-400 py-2.5 px-1.5 2xl:px-2.5">
                     Status
                   </TableHead>
-                  <TableHead className="text-right font-medium uppercase tracking-wider text-[11px] text-zinc-600 dark:text-zinc-400 py-2.5 px-3">
-                    Quick Actions
+                  <TableHead className="text-right font-medium uppercase tracking-wider text-[11px] text-zinc-600 dark:text-zinc-400 py-2.5 px-1.5 2xl:px-2.5">
+                    Actions
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -588,7 +588,7 @@ export function InventoryLedger({
                       }`}
                     >
                       {/* Checkbox */}
-                      <TableCell className="px-3 py-2.5 align-middle">
+                      <TableCell className="px-1.5 2xl:px-2.5 py-2.5 align-middle">
                         <Checkbox
                           checked={isSelected}
                           onCheckedChange={() => handleToggleRow(item.id)}
@@ -597,13 +597,13 @@ export function InventoryLedger({
                       </TableCell>
 
                       {/* Combined SKU, Barcode, Title & Category for clean density */}
-                      <TableCell className="px-3 py-2.5 align-middle max-w-[270px]">
-                        <div className="flex flex-col">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-zinc-900 dark:text-zinc-100 tracking-tight">
+                      <TableCell className="px-1.5 2xl:px-2.5 py-2.5 align-middle">
+                        <div className="flex flex-col min-w-0 max-w-[145px] 2xl:max-w-[250px]">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-xs font-bold text-zinc-900 dark:text-zinc-100 tracking-tight truncate">
                               {item.sku}
                             </span>
-                            <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                            <span className="hidden 2xl:inline font-mono text-[10px] text-zinc-400 tabular-nums shrink-0">
                               {item.barcode}
                             </span>
                           </div>
@@ -617,7 +617,7 @@ export function InventoryLedger({
                       </TableCell>
 
                       {/* Warehouse Hub */}
-                      <TableCell className="px-3 py-2.5 align-middle">
+                      <TableCell className="px-1.5 2xl:px-2.5 py-2.5 align-middle">
                         <span className="inline-flex rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
                           {item.locationName.split("(")[0]?.trim() ||
                             item.locationName}
@@ -625,7 +625,7 @@ export function InventoryLedger({
                       </TableCell>
 
                       {/* On Hand / Reserved / Available */}
-                      <TableCell className="px-3 py-2.5 align-middle text-right">
+                      <TableCell className="px-1.5 2xl:px-2.5 py-2.5 align-middle text-right">
                         <div className="font-mono text-xs tabular-nums font-semibold whitespace-nowrap">
                           <span
                             className={
@@ -638,13 +638,13 @@ export function InventoryLedger({
                           >
                             {item.onHand}
                           </span>
-                          <span className="text-zinc-300 dark:text-zinc-600 font-normal px-1">
+                          <span className="text-zinc-300 dark:text-zinc-600 font-normal px-0.5">
                             /
                           </span>
                           <span className="text-zinc-500 font-normal">
                             {item.reserved}
                           </span>
-                          <span className="text-zinc-300 dark:text-zinc-600 font-normal px-1">
+                          <span className="text-zinc-300 dark:text-zinc-600 font-normal px-0.5">
                             /
                           </span>
                           <span className="text-emerald-700 dark:text-emerald-400">
@@ -654,10 +654,22 @@ export function InventoryLedger({
                             {item.unit}
                           </span>
                         </div>
+                        <div className="2xl:hidden font-mono text-[10px] tabular-nums text-zinc-500 whitespace-nowrap">
+                          Min:{" "}
+                          <span
+                            className={
+                              isBelowReorder
+                                ? "text-amber-700 dark:text-amber-400 font-semibold"
+                                : ""
+                            }
+                          >
+                            {item.reorderPoint > 0 ? item.reorderPoint : "—"}
+                          </span>
+                        </div>
                       </TableCell>
 
-                      {/* Reorder Point */}
-                      <TableCell className="px-3 py-2.5 align-middle text-right font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
+                      {/* Reorder Point (Dedicated column on 2xl+) */}
+                      <TableCell className="hidden 2xl:table-cell px-2 2xl:px-2.5 py-2.5 align-middle text-right font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
                         {item.reorderPoint > 0 ? (
                           <span
                             className={
@@ -674,7 +686,7 @@ export function InventoryLedger({
                       </TableCell>
 
                       {/* Unit Cost & Retail Price */}
-                      <TableCell className="px-3 py-2.5 align-middle text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                      <TableCell className="px-1.5 2xl:px-2.5 py-2.5 align-middle text-right font-mono text-xs tabular-nums whitespace-nowrap">
                         <div className="flex flex-col items-end">
                           <span className="text-zinc-900 dark:text-zinc-100 font-medium">
                             ৳{item.retailPrice.toLocaleString("en-BD")}
@@ -686,13 +698,13 @@ export function InventoryLedger({
                       </TableCell>
 
                       {/* Status Badge */}
-                      <TableCell className="px-3 py-2.5 align-middle">
+                      <TableCell className="px-1.5 2xl:px-2.5 py-2.5 align-middle">
                         {renderStatusBadge(item.status)}
                       </TableCell>
 
                       {/* Direct One-Click ERP Actions + Overflow Menu */}
-                      <TableCell className="px-3 py-2.5 align-middle text-right">
-                        <div className="inline-flex items-center justify-end gap-1">
+                      <TableCell className="px-1.5 2xl:px-2.5 py-2.5 align-middle text-right">
+                        <div className="inline-flex items-center justify-end gap-0.5 2xl:gap-1">
                           {isBelowReorder && (
                             <Button
                               type="button"
@@ -700,9 +712,9 @@ export function InventoryLedger({
                               size="sm"
                               onClick={() => onOpenCreatePo(item)}
                               aria-label={`Order replenishment PO for ${item.sku}`}
-                              className="h-7 px-2 text-[11px] font-semibold border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 cursor-pointer"
+                              className="h-7 px-1.5 2xl:px-2 text-[11px] font-semibold border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 cursor-pointer"
                             >
-                              <ShoppingCart className="h-3 w-3 mr-1" />
+                              <ShoppingCart className="hidden 2xl:inline h-3 w-3 mr-1" />
                               PO
                             </Button>
                           )}
@@ -712,9 +724,9 @@ export function InventoryLedger({
                             size="sm"
                             onClick={() => onOpenAdjust(item)}
                             aria-label={`Adjust stock for ${item.sku}`}
-                            className="h-7 px-2 text-[11px] border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                            className="h-7 px-1.5 2xl:px-2 text-[11px] border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
                           >
-                            <RefreshCw className="h-3 w-3 mr-1 text-zinc-500" />
+                            <RefreshCw className="hidden 2xl:inline h-3 w-3 mr-1 text-zinc-500" />
                             Adjust
                           </Button>
                           <Button
@@ -724,7 +736,7 @@ export function InventoryLedger({
                             onClick={() => onOpenTransfer(item)}
                             aria-label={`Transfer stock for ${item.sku}`}
                             title="Inter-Warehouse Transfer"
-                            className="h-7 w-7 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                            className="hidden 2xl:inline-flex h-7 w-7 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                           >
                             <Truck className="h-3.5 w-3.5" />
                           </Button>

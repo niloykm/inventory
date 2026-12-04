@@ -11,7 +11,6 @@ exports.register = async (req, res) => {
       email,
       password,
       full_name,
-      role = "employee",
     } = req.body;
 
     // Validation
@@ -37,13 +36,13 @@ exports.register = async (req, res) => {
     // Hash password
     const password_hash = await bcrypt.hash(password, 10);
 
-    // Create user
+    // Create user (always enforce safe default role on public registration)
     const user = await User.create({
       username,
       email,
       password_hash,
       full_name,
-      role,
+      role: "employee",
     });
 
     const userData = user.toObject();

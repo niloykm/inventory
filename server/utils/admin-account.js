@@ -19,12 +19,23 @@ const generateRandomAdminPassword = (length = pwdLength) => {
     .slice(0, length);
 };
 
+const PLACEHOLDER_PASSWORDS = new Set([
+  "password",
+  "admin",
+  "admin123",
+  "changeme",
+  "123456",
+  "12345678",
+]);
+
 const getEnvAdminConfig = () => {
-  const username = process.env.ADMIN_USERNAME || "admin";
-  const password = process.env.ADMIN_PASSWORD || "G7v9k3Qx_4pZs8L0bR2uH6yT5mN1cVwX";
-  const email = process.env.ADMIN_EMAIL || DEFAULT_ADMIN.email;
-  const full_name = process.env.ADMIN_FULL_NAME || DEFAULT_ADMIN.fullName;
-  const role = process.env.ADMIN_ROLE || DEFAULT_ADMIN.role;
+  const username = (process.env.ADMIN_USERNAME || "admin").trim();
+  const password = (process.env.ADMIN_PASSWORD || "").trim();
+  const email = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN.email).trim();
+  const full_name = (
+    process.env.ADMIN_FULL_NAME || DEFAULT_ADMIN.fullName
+  ).trim();
+  const role = (process.env.ADMIN_ROLE || DEFAULT_ADMIN.role).trim();
   return { username, password, email, full_name, role };
 };
 
@@ -121,8 +132,15 @@ async function upsertAdminUser({
 async function ensureAdminAccountFromEnv() {
   const config = getEnvAdminConfig();
   if (!config.username || !config.password) {
-    console.log(
-      "[Admin Account] ADMIN_USERNAME or ADMIN_PASSWORD is not fully configured; skipping admin sync."
+    console.warn(
+      "[Admin Account] ADMIN_USERNAME or ADMIN_PASSWORD is not configured; skipping admin sync."
+    );
+    return null;
+  }
+
+  if (PLACEHOLDER_PASSWORDS.has(config.password.toLowerCase())) {
+    console.warn(
+      "[Admin Account] Refusing to sync admin account with a weak/placeholder ADMIN_PASSWORD."
     );
     return null;
   }

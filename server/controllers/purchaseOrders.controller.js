@@ -3,6 +3,36 @@ const Item = require("../models/Item");
 const StockMovement = require("../models/StockMovement");
 const { validationResult } = require("express-validator");
 
+const applyAtomicItemQuantityDelta = async (itemId, delta) => {
+  const filter =
+    delta < 0
+      ? { _id: itemId, quantity: { $gte: Math.abs(delta) } }
+      : { _id: itemId };
+
+  return Item.findOneAndUpdate(
+    filter,
+    [
+      {
+        $set: {
+          quantity: { $add: ["$quantity", delta] },
+          available_quantity: {
+            $max: [
+              0,
+              {
+                $subtract: [
+                  { $add: ["$quantity", delta] },
+                  { $ifNull: ["$reserved_quantity", 0] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+    { new: true }
+  );
+};
+
 // Get all purchase orders with pagination and filtering
 exports.getAllPurchaseOrders = async (req, res) => {
   try {
@@ -309,7 +339,14 @@ exports.approvePurchaseOrder = async (req, res) => {
 // Receive purchase order (update inventory)
 exports.receivePurchaseOrder = async (req, res) => {
   try {
+    const actorId = req.user.user_id || req.user._id;
     const { received_items, received_date, notes } = req.body;
+
+    if (!Array.isArray(received_items) || received_items.length === 0) {
+      return res.status(400).json({
+        message: "received_items must be a non-empty array",
+      });
+    }
 
     const order = await PurchaseOrder.findById(req.params.id);
 
@@ -317,60 +354,104 @@ exports.receivePurchaseOrder = async (req, res) => {
       return res.status(404).json({ message: "Purchase order not found" });
     }
 
-    if (order.status !== "approved" && order.status !== "partial") {
+    if (!["approved", "ordered", "partially_received", "partial"].includes(order.status)) {
       return res.status(400).json({
-        message: "Only approved purchase orders can be received",
+        message: "Only approved or partially received purchase orders can be received",
       });
     }
 
-    // Update received quantities and inventory
+    const updatedItems = order.items.map((item) => item.toObject());
+    const itemIncrements = [];
+
     for (const receivedItem of received_items) {
-      const orderItem = order.items.find(
-        (item) => item.item_id.toString() === receivedItem.item_id
+      const orderItem = updatedItems.find(
+        (item) => item.item_id && item.item_id.toString() === String(receivedItem.item_id)
       );
 
       if (!orderItem) {
         continue;
       }
 
-      const quantityToReceive = receivedItem.quantity_received || 0;
-      orderItem.quantity_received += quantityToReceive;
+      const quantityToReceive = Number(receivedItem.quantity_received) || 0;
+      if (quantityToReceive <= 0) {
+        continue;
+      }
 
-      // Update item quantity in inventory
-      const item = await Item.findById(receivedItem.item_id);
-      if (item) {
-        item.quantity += quantityToReceive;
-        await item.save();
+      const remaining = Math.max(
+        0,
+        (orderItem.quantity_ordered || 0) - (orderItem.quantity_received || 0)
+      );
+      if (quantityToReceive > remaining) {
+        return res.status(400).json({
+          message: `Cannot receive ${quantityToReceive} units; only ${remaining} remaining for item ${receivedItem.item_id}`,
+        });
+      }
 
-        // Create stock movement record
+      orderItem.quantity_received = (orderItem.quantity_received || 0) + quantityToReceive;
+      itemIncrements.push({
+        itemId: receivedItem.item_id,
+        quantity: quantityToReceive,
+      });
+    }
+
+    if (itemIncrements.length === 0) {
+      return res.status(400).json({
+        message: "No valid positive quantities provided for items in this purchase order",
+      });
+    }
+
+    const allFullyReceived = updatedItems.every(
+      (item) => (item.quantity_received || 0) >= (item.quantity_ordered || 0)
+    );
+    const nextStatus = allFullyReceived ? "received" : "partially_received";
+    const nextNotes = notes ? (order.notes || "") + "\n" + notes : order.notes;
+
+    // Optimistic concurrency guard: claim this exact order version before mutating inventory
+    const updatedOrder = await PurchaseOrder.findOneAndUpdate(
+      {
+        _id: order._id,
+        status: order.status,
+        __v: order.__v,
+      },
+      {
+        $set: {
+          items: updatedItems,
+          status: nextStatus,
+          actual_delivery_date: received_date || new Date(),
+          ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+        },
+        $inc: { __v: 1 },
+      },
+      { new: true }
+    );
+
+    if (!updatedOrder) {
+      return res.status(409).json({
+        message: "Purchase order was modified concurrently. Please retry.",
+      });
+    }
+
+    for (const inc of itemIncrements) {
+      const updatedItem = await applyAtomicItemQuantityDelta(inc.itemId, inc.quantity);
+      if (updatedItem) {
         await StockMovement.create({
-          item_id: receivedItem.item_id,
-          location_id: order.location_id,
+          item_id: updatedItem._id,
+          to_location_id: updatedOrder.delivery_location_id,
           movement_type: "purchase",
-          quantity: quantityToReceive,
-          quantity_after: item.quantity,
-          reference_type: "PurchaseOrder",
-          reference_id: order._id,
-          notes: `Received from PO: ${order.po_number}`,
-          created_by: req.user.user_id,
+          quantity: inc.quantity,
+          balance_after: updatedItem.quantity,
+          reference_type: "purchase_order",
+          reference_id: updatedOrder._id,
+          reference_number: updatedOrder.po_number,
+          notes: `Received from PO: ${updatedOrder.po_number}`,
+          performed_by: actorId,
         });
       }
     }
 
-    // Determine if fully or partially received
-    const allFullyReceived = order.items.every(
-      (item) => item.quantity_received >= item.quantity
-    );
-
-    order.status = allFullyReceived ? "received" : "partial";
-    order.received_date = received_date || new Date();
-    if (notes) order.notes = (order.notes || "") + "\n" + notes;
-
-    await order.save();
-
     res.json({
       message: "Purchase order received successfully",
-      purchase_order: order,
+      purchase_order: updatedOrder,
     });
   } catch (error) {
     console.error("[PO Controller] Error receiving purchase order:", error);
@@ -445,7 +526,7 @@ exports.getPurchaseOrderStats = async (req, res) => {
         PurchaseOrder.countDocuments(),
         PurchaseOrder.countDocuments({ status: "pending" }),
         PurchaseOrder.countDocuments({ status: "approved" }),
-        PurchaseOrder.countDocuments({ status: "partial" }),
+        PurchaseOrder.countDocuments({ status: { $in: ["partially_received", "partial"] } }),
         PurchaseOrder.countDocuments({ status: "received" }),
         PurchaseOrder.countDocuments({ status: "cancelled" }),
       ]);

@@ -3,6 +3,36 @@ const Item = require("../models/Item");
 const StockMovement = require("../models/StockMovement");
 const { validationResult } = require("express-validator");
 
+const applyAtomicItemQuantityDelta = async (itemId, delta) => {
+  const filter =
+    delta < 0
+      ? { _id: itemId, quantity: { $gte: Math.abs(delta) } }
+      : { _id: itemId };
+
+  return Item.findOneAndUpdate(
+    filter,
+    [
+      {
+        $set: {
+          quantity: { $add: ["$quantity", delta] },
+          available_quantity: {
+            $max: [
+              0,
+              {
+                $subtract: [
+                  { $add: ["$quantity", delta] },
+                  { $ifNull: ["$reserved_quantity", 0] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+    { new: true }
+  );
+};
+
 // Get all stock transfers with pagination and filtering
 exports.getAllTransfers = async (req, res) => {
   try {
@@ -113,12 +143,14 @@ exports.createTransfer = async (req, res) => {
     // Validate item availability at from_location (optional - depends on your business logic)
     // For now, we'll just create the transfer
 
+    const actorId = req.user.user_id || req.user._id;
+
     // Transform the request data to match the schema
     const transferData = {
       from_location_id: req.body.from_location_id,
       to_location_id: req.body.to_location_id,
       status: req.body.status || 'draft',
-      requested_by: req.user.userId || req.user.user_id,
+      requested_by: actorId,
       request_date: req.body.transfer_date ? new Date(req.body.transfer_date) : new Date(),
       expected_delivery_date: req.body.expected_delivery_date ? new Date(req.body.expected_delivery_date) : undefined,
       notes: req.body.notes,
@@ -219,23 +251,28 @@ exports.updateTransfer = async (req, res) => {
 // Approve transfer
 exports.approveTransfer = async (req, res) => {
   try {
-    const transfer = await StockTransfer.findById(req.params.id);
+    const actorId = req.user.user_id || req.user._id;
+    const transfer = await StockTransfer.findOneAndUpdate(
+      { _id: req.params.id, status: "pending" },
+      {
+        $set: {
+          status: "approved",
+          approved_by: actorId,
+          approved_date: new Date(),
+        },
+      },
+      { new: true }
+    );
 
     if (!transfer) {
-      return res.status(404).json({ message: "Transfer not found" });
-    }
-
-    if (transfer.status !== "pending") {
+      const existing = await StockTransfer.findById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ message: "Transfer not found" });
+      }
       return res.status(400).json({
         message: "Only pending transfers can be approved",
       });
     }
-
-    transfer.status = "approved";
-    transfer.approved_by = req.user.user_id;
-    transfer.approved_date = new Date();
-
-    await transfer.save();
 
     res.json({
       message: "Transfer approved successfully",
@@ -250,55 +287,74 @@ exports.approveTransfer = async (req, res) => {
 // Ship transfer (deduct from source location)
 exports.shipTransfer = async (req, res) => {
   try {
-    const transfer = await StockTransfer.findById(req.params.id).populate(
-      "items.item_id"
+    const actorId = req.user.user_id || req.user._id;
+
+    // Atomically claim the transfer transition so concurrent ship calls cannot double-deduct
+    const previousTransfer = await StockTransfer.findOneAndUpdate(
+      { _id: req.params.id, status: { $in: ["pending", "approved"] } },
+      { $set: { status: "in_transit", shipped_date: new Date() } },
+      { new: false }
     );
 
-    if (!transfer) {
-      return res.status(404).json({ message: "Transfer not found" });
-    }
-
-    if (!["pending", "approved"].includes(transfer.status)) {
+    if (!previousTransfer) {
+      const existing = await StockTransfer.findById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ message: "Transfer not found" });
+      }
       return res.status(400).json({
         message: "Only pending or approved transfers can be shipped",
       });
     }
 
-    // Deduct quantities from source location
-    // Note: This is a simplified version. In production, you'd need location-specific inventory
-    for (const transferItem of transfer.items) {
-      const item = await Item.findById(transferItem.item_id);
-      if (item) {
-        // Check if enough quantity available
-        if (item.quantity < transferItem.quantity_sent) {
-          return res.status(400).json({
-            message: `Insufficient quantity for item: ${item.name}`,
-          });
+    const deducted = [];
+    const movementsToCreate = [];
+
+    for (const transferItem of previousTransfer.items) {
+      const qty = Number(transferItem.quantity_sent) || 0;
+      if (qty <= 0) continue;
+
+      const updatedItem = await applyAtomicItemQuantityDelta(
+        transferItem.item_id,
+        -qty
+      );
+
+      if (!updatedItem) {
+        // Roll back previously deducted items and restore transfer status
+        for (const prev of deducted) {
+          await applyAtomicItemQuantityDelta(prev.itemId, prev.qty);
         }
-
-        item.quantity -= transferItem.quantity_sent;
-        await item.save();
-
-        // Create stock movement for shipment
-        await StockMovement.create({
-          item_id: item._id,
-          movement_type: "transfer_out",
-          quantity: transferItem.quantity_sent,
-          from_location_id: transfer.from_location_id,
-          to_location_id: transfer.to_location_id,
-          reference_type: "transfer",
-          reference_id: transfer._id,
-          reference_number: transfer.transfer_number,
-          performed_by: req.user.userId || req.user.user_id,
-          notes: `Transfer shipped to ${transfer.to_location_id?.name || 'destination'}: ${transfer.transfer_number}`,
-          balance_after: item.quantity,
+        await StockTransfer.findByIdAndUpdate(previousTransfer._id, {
+          $set: { status: previousTransfer.status, shipped_date: null },
+        });
+        const itemDoc = await Item.findById(transferItem.item_id);
+        return res.status(400).json({
+          message: itemDoc
+            ? `Insufficient quantity for item: ${itemDoc.name}`
+            : "Item not found in transfer",
         });
       }
+
+      deducted.push({ itemId: updatedItem._id, qty });
+      movementsToCreate.push({
+        item_id: updatedItem._id,
+        movement_type: "transfer_out",
+        quantity: qty,
+        from_location_id: previousTransfer.from_location_id,
+        to_location_id: previousTransfer.to_location_id,
+        reference_type: "transfer",
+        reference_id: previousTransfer._id,
+        reference_number: previousTransfer.transfer_number,
+        performed_by: actorId,
+        notes: `Transfer shipped: ${previousTransfer.transfer_number}`,
+        balance_after: updatedItem.quantity,
+      });
     }
 
-    transfer.status = "in_transit";
-    transfer.shipped_date = new Date();
-    await transfer.save();
+    if (movementsToCreate.length > 0) {
+      await StockMovement.insertMany(movementsToCreate);
+    }
+
+    const transfer = await StockTransfer.findById(previousTransfer._id);
 
     res.json({
       message: "Transfer shipped successfully",
@@ -313,67 +369,77 @@ exports.shipTransfer = async (req, res) => {
 // Receive transfer (add to destination location)
 exports.receiveTransfer = async (req, res) => {
   try {
+    const actorId = req.user.user_id || req.user._id;
     const { received_items, received_date, notes } = req.body;
 
-    const transfer = await StockTransfer.findById(req.params.id);
+    // Atomically claim the in_transit transfer so concurrent receive calls cannot double-increment
+    const transfer = await StockTransfer.findOneAndUpdate(
+      { _id: req.params.id, status: "in_transit" },
+      {
+        $set: {
+          status: "received",
+          received_by: actorId,
+          received_date: received_date || new Date(),
+        },
+      },
+      { new: true }
+    );
 
     if (!transfer) {
-      return res.status(404).json({ message: "Transfer not found" });
-    }
-
-    if (transfer.status !== "in_transit") {
+      const existing = await StockTransfer.findById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ message: "Transfer not found" });
+      }
       return res.status(400).json({
         message: "Only in-transit transfers can be received",
       });
     }
 
     // If no received_items provided, auto-receive all sent items
-    const itemsToReceive = received_items || transfer.items.map(item => ({
-      item_id: item.item_id,
-      quantity_received: item.quantity_sent
-    }));
+    const itemsToReceive =
+      received_items ||
+      transfer.items.map((item) => ({
+        item_id: item.item_id,
+        quantity_received: item.quantity_sent,
+      }));
 
-    // Update received quantities and add to destination inventory
+    // Update received quantities and add to destination inventory atomically
     for (const receivedItem of itemsToReceive) {
       const transferItem = transfer.items.find(
-        (item) => item.item_id.toString() === receivedItem.item_id
+        (item) => item.item_id.toString() === String(receivedItem.item_id)
       );
 
       if (!transferItem) {
         continue;
       }
 
-      const quantityToReceive = receivedItem.quantity_received || 0;
+      const quantityToReceive = Number(receivedItem.quantity_received) || 0;
       transferItem.quantity_received = quantityToReceive;
 
-      // Update item quantity
-      const item = await Item.findById(receivedItem.item_id);
-      if (item) {
-        item.quantity += quantityToReceive;
-        await item.save();
-
-        // Create stock movement for receipt
-        await StockMovement.create({
-          item_id: item._id,
-          movement_type: "transfer_in",
-          quantity: quantityToReceive,
-          from_location_id: transfer.from_location_id,
-          to_location_id: transfer.to_location_id,
-          reference_type: "transfer",
-          reference_id: transfer._id,
-          reference_number: transfer.transfer_number,
-          performed_by: req.user.userId || req.user.user_id,
-          notes: `Transfer received from ${transfer.from_location_id?.name || 'source'}: ${transfer.transfer_number}`,
-          balance_after: item.quantity,
-        });
+      if (quantityToReceive > 0) {
+        const updatedItem = await applyAtomicItemQuantityDelta(
+          receivedItem.item_id,
+          quantityToReceive
+        );
+        if (updatedItem) {
+          await StockMovement.create({
+            item_id: updatedItem._id,
+            movement_type: "transfer_in",
+            quantity: quantityToReceive,
+            from_location_id: transfer.from_location_id,
+            to_location_id: transfer.to_location_id,
+            reference_type: "transfer",
+            reference_id: transfer._id,
+            reference_number: transfer.transfer_number,
+            performed_by: actorId,
+            notes: `Transfer received: ${transfer.transfer_number}`,
+            balance_after: updatedItem.quantity,
+          });
+        }
       }
     }
 
-    transfer.status = "received";
-    transfer.received_by = req.user.user_id;
-    transfer.received_date = received_date || new Date();
     if (notes) transfer.notes = (transfer.notes || "") + "\n" + notes;
-
     await transfer.save();
 
     res.json({
@@ -389,51 +455,64 @@ exports.receiveTransfer = async (req, res) => {
 // Cancel transfer
 exports.cancelTransfer = async (req, res) => {
   try {
-    const transfer = await StockTransfer.findById(req.params.id);
+    const actorId = req.user.user_id || req.user._id;
 
-    if (!transfer) {
-      return res.status(404).json({ message: "Transfer not found" });
-    }
+    // Atomically transition to cancelled so concurrent cancels cannot double-return stock
+    const previousTransfer = await StockTransfer.findOneAndUpdate(
+      { _id: req.params.id, status: { $nin: ["received", "cancelled"] } },
+      { $set: { status: "cancelled" } },
+      { new: false }
+    );
 
-    if (transfer.status === "received") {
+    if (!previousTransfer) {
+      const existing = await StockTransfer.findById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ message: "Transfer not found" });
+      }
+      if (existing.status === "received") {
+        return res.status(400).json({
+          message: "Cannot cancel a received transfer",
+        });
+      }
       return res.status(400).json({
-        message: "Cannot cancel a received transfer",
+        message: "Transfer is already cancelled",
       });
     }
 
-    // If already shipped, need to return items to source location
-    if (transfer.status === "in_transit") {
-      for (const transferItem of transfer.items) {
-        const item = await Item.findById(transferItem.item_id);
-        if (item) {
-          item.quantity += transferItem.quantity_sent;
-          await item.save();
+    // If already shipped, atomically return items to source location
+    if (previousTransfer.status === "in_transit") {
+      for (const transferItem of previousTransfer.items) {
+        const qty = Number(transferItem.quantity_sent) || 0;
+        if (qty <= 0) continue;
 
-          // Create stock movement for return
+        const updatedItem = await applyAtomicItemQuantityDelta(
+          transferItem.item_id,
+          qty
+        );
+        if (updatedItem) {
           await StockMovement.create({
-            item_id: item._id,
+            item_id: updatedItem._id,
             movement_type: "transfer_in",
-            quantity: transferItem.quantity_sent,
-            from_location_id: transfer.to_location_id,
-            to_location_id: transfer.from_location_id,
+            quantity: qty,
+            from_location_id: previousTransfer.to_location_id,
+            to_location_id: previousTransfer.from_location_id,
             reference_type: "transfer",
-            reference_id: transfer._id,
-            reference_number: transfer.transfer_number,
-            performed_by: req.user.userId || req.user.user_id,
-            notes: `Transfer cancelled, items returned: ${transfer.transfer_number}`,
-            balance_after: item.quantity,
+            reference_id: previousTransfer._id,
+            reference_number: previousTransfer.transfer_number,
+            performed_by: actorId,
+            notes: `Transfer cancelled, items returned: ${previousTransfer.transfer_number}`,
+            balance_after: updatedItem.quantity,
           });
         }
       }
     }
 
-    transfer.status = "cancelled";
+    const transfer = await StockTransfer.findById(previousTransfer._id);
     if (req.body.notes) {
       transfer.notes =
         (transfer.notes || "") + "\nCancellation: " + req.body.notes;
+      await transfer.save();
     }
-
-    await transfer.save();
 
     res.json({
       message: "Transfer cancelled successfully",

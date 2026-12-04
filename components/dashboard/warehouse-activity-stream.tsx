@@ -114,7 +114,7 @@ export function WarehouseActivityStream({
     >
       {/* Top Panel Mode Switcher */}
       <div className="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="p-1.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 shrink-0">
               {currentPanel === "activity" ? (
@@ -124,12 +124,12 @@ export function WarehouseActivityStream({
               )}
             </div>
             <div className="min-w-0">
-              <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+              <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                 {currentPanel === "activity"
                   ? "Warehouse Activity Stream"
                   : "Pending Inbound Batches"}
               </h2>
-              <p className="text-[11px] text-zinc-500 truncate">
+              <p className="text-[11px] text-zinc-500">
                 {currentPanel === "activity"
                   ? "Immutable balance audit log (BST)"
                   : "Receive supplier POs into warehouse stock"}
@@ -140,14 +140,14 @@ export function WarehouseActivityStream({
           <div
             role="tablist"
             aria-label="Right rail view switcher"
-            className="inline-flex rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-0.5 text-[11px] shrink-0"
+            className="inline-flex w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-0.5 text-[11px]"
           >
             <button
               role="tab"
               type="button"
               aria-selected={currentPanel === "activity"}
               onClick={() => setPanel("activity")}
-              className={`relative px-2 py-0.5 rounded font-medium cursor-pointer transition-colors ${
+              className={`relative flex-1 px-2 py-1 rounded font-medium cursor-pointer transition-colors ${
                 currentPanel === "activity"
                   ? "text-zinc-900 dark:text-zinc-50 font-semibold"
                   : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
@@ -167,7 +167,7 @@ export function WarehouseActivityStream({
               type="button"
               aria-selected={currentPanel === "inbound"}
               onClick={() => setPanel("inbound")}
-              className={`relative px-2 py-0.5 rounded font-medium cursor-pointer transition-colors ${
+              className={`relative flex-1 px-2 py-1 rounded font-medium cursor-pointer transition-colors ${
                 currentPanel === "inbound"
                   ? "text-zinc-900 dark:text-zinc-50 font-semibold"
                   : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"

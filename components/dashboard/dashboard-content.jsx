@@ -224,8 +224,8 @@ export function DashboardContent() {
       />
 
       {/* 3. Core Enterprise Split Workspace: Ledger + Activity / Inbound POs */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="xl:col-span-8 flex flex-col min-w-0">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_280px] 2xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex flex-col min-w-0">
           <InventoryLedger
             items={items}
             activeFilter={activeFilter}
@@ -243,7 +243,7 @@ export function DashboardContent() {
           />
         </div>
 
-        <div className="xl:col-span-4 flex flex-col min-w-0">
+        <div className="flex flex-col min-w-0">
           <WarehouseActivityStream
             movements={movements}
             purchaseOrders={purchaseOrders}

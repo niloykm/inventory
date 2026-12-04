@@ -36,8 +36,12 @@ const authMiddleware = async (req, res, next) => {
 
     try {
       const decoded = jwt.verify(token, JWT_SECRET);
-      console.log('[Auth Debug] Token decoded successfully:', { userId: decoded.user_id, username: decoded.username, role: decoded.role });
-      req.user = decoded;
+      const normalizedUserId = decoded.user_id || decoded._id || decoded.id;
+      req.user = {
+        ...decoded,
+        user_id: normalizedUserId,
+        _id: normalizedUserId,
+      };
       next();
     } catch (error) {
       console.log('[Auth Debug] Token verification failed:', error.message);
@@ -61,32 +65,24 @@ const authMiddleware = async (req, res, next) => {
   }
 };
 
-const requireRole = (allowedRoles) => {
+const requireRole = (...allowedRoles) => {
+  const roles = allowedRoles.flat().filter(Boolean);
+
   return (req, res, next) => {
-    console.log('[Auth] requireRole middleware called');
-    console.log('[Auth] req.user:', req.user);
-    console.log('[Auth] allowedRoles:', allowedRoles);
-    
     if (!req.user) {
-      console.log('[Auth] No user found in request');
       return res.status(401).json({
         success: false,
         message: 'Authentication required'
       });
     }
 
-    console.log('[Auth] User role:', req.user.role);
-    console.log('[Auth] Role check:', allowedRoles.includes(req.user.role));
-
-    if (!allowedRoles.includes(req.user.role)) {
-      console.log('[Auth] Role check failed - insufficient permissions');
+    if (!roles.includes(req.user.role)) {
       return res.status(403).json({
         success: false,
         message: 'Insufficient permissions'
       });
     }
 
-    console.log('[Auth] Role authorization passed');
     next();
   };
 };

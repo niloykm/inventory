@@ -50,9 +50,9 @@ export function Header() {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-xs px-3 sm:px-5">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-1.5 sm:gap-2 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-xs px-2.5 sm:px-5">
       {/* Left: Mobile Drawer Trigger & Brand Mark */}
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 min-w-0">
         <Sheet>
           <SheetTrigger asChild>
             <Button
@@ -77,12 +77,12 @@ export function Header() {
 
         <Link
           href="/dashboard"
-          className="flex items-center gap-2 min-w-0 md:hidden"
+          className="flex items-center gap-2 shrink-0 md:hidden"
         >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-mono font-bold text-xs">
+          <div className="hidden sm:flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-mono font-bold text-xs">
             NI
           </div>
-          <span className="text-xs font-bold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 truncate">
+          <span className="text-xs font-bold uppercase tracking-tight text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
             Niloy Inventory
           </span>
         </Link>
@@ -109,7 +109,7 @@ export function Header() {
       </div>
 
       {/* Right: Unified Warehouse Switcher, Search (Mobile), Alerts, User Menu */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
         {/* Mobile Quick Search Icon */}
         <Button
           variant="ghost"
@@ -139,7 +139,7 @@ export function Header() {
               value: loc.id,
               label: loc.name,
             }))}
-            wrapperClassName="w-[155px] sm:w-[225px]"
+            wrapperClassName="w-[132px] sm:w-[220px]"
           />
         </div>
 

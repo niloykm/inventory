@@ -2,6 +2,36 @@ const ProductAssignment = require("../models/ProductAssignment");
 const { Item, User } = require("../models");
 const { paginatedQuery } = require("../utils/queryHelpers");
 
+const applyAtomicItemQuantityDelta = async (itemId, delta) => {
+  const filter =
+    delta < 0
+      ? { _id: itemId, quantity: { $gte: Math.abs(delta) } }
+      : { _id: itemId };
+
+  return Item.findOneAndUpdate(
+    filter,
+    [
+      {
+        $set: {
+          quantity: { $add: ["$quantity", delta] },
+          available_quantity: {
+            $max: [
+              0,
+              {
+                $subtract: [
+                  { $add: ["$quantity", delta] },
+                  { $ifNull: ["$reserved_quantity", 0] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+    { new: true }
+  );
+};
+
 // Get all product assignments with pagination and filters
 exports.getAllAssignments = async (req, res) => {
   try {
@@ -96,19 +126,11 @@ exports.createAssignment = async (req, res) => {
       assigned_value,
     } = req.body;
 
-    // Verify item exists and has sufficient quantity
-    const item = await Item.findById(item_id);
-    if (!item) {
-      return res.status(404).json({
-        success: false,
-        message: "Item not found",
-      });
-    }
-
-    if (item.quantity < quantity) {
+    const numericQty = Number(quantity);
+    if (!Number.isFinite(numericQty) || numericQty <= 0) {
       return res.status(400).json({
         success: false,
-        message: `Insufficient quantity. Available: ${item.quantity}, Requested: ${quantity}`,
+        message: "Quantity must be a positive number",
       });
     }
 
@@ -121,12 +143,30 @@ exports.createAssignment = async (req, res) => {
       });
     }
 
+    // Atomically check and decrement item quantity before creating assignment
+    const item = await applyAtomicItemQuantityDelta(item_id, -numericQty);
+    if (!item) {
+      const existingItem = await Item.findById(item_id);
+      if (!existingItem) {
+        return res.status(404).json({
+          success: false,
+          message: "Item not found",
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient quantity. Available: ${existingItem.quantity}, Requested: ${numericQty}`,
+      });
+    }
+
+    const actorId = req.user.user_id || req.user._id;
+
     // Create assignment
     const assignment = new ProductAssignment({
       item_id,
       employee_id,
-      issued_by: req.user.user_id,
-      quantity,
+      issued_by: actorId,
+      quantity: numericQty,
       assigned_date: assigned_date || new Date(),
       expected_return_date,
       purpose,
@@ -145,17 +185,18 @@ exports.createAssignment = async (req, res) => {
     // Add initial history entry
     assignment.addHistory(
       "Assignment Created",
-      req.user.user_id,
-      `Assigned ${quantity} unit(s) of ${item.name} to ${employee.username}`,
+      actorId,
+      `Assigned ${numericQty} unit(s) of ${item.name} to ${employee.username}`,
       null,
       "assigned"
     );
 
-    await assignment.save();
-
-    // Update item quantity
-    item.quantity -= quantity;
-    await item.save();
+    try {
+      await assignment.save();
+    } catch (saveError) {
+      await applyAtomicItemQuantityDelta(item_id, numericQty);
+      throw saveError;
+    }
 
     // Populate before sending response
     await assignment.populate([
@@ -247,54 +288,56 @@ exports.updateAssignment = async (req, res) => {
 // Return product
 exports.returnProduct = async (req, res) => {
   try {
+    const actorId = req.user.user_id || req.user._id;
     const { condition_on_return, return_remarks, current_value } = req.body;
 
-    const assignment = await ProductAssignment.findById(req.params.id).populate(
-      "item_id"
+    // Atomically claim non-returned assignment so concurrent returns cannot double-increment stock
+    const assignment = await ProductAssignment.findOneAndUpdate(
+      { _id: req.params.id, status: { $ne: "returned" } },
+      {
+        $set: {
+          actual_return_date: new Date(),
+          status: "returned",
+          condition_on_return,
+          return_remarks,
+          current_value,
+          return_acknowledgment: {
+            acknowledged: true,
+            acknowledged_at: new Date(),
+            received_by: actorId,
+          },
+        },
+      },
+      { new: true }
     );
 
     if (!assignment) {
-      return res.status(404).json({
-        success: false,
-        message: "Assignment not found",
-      });
-    }
-
-    if (assignment.status === "returned") {
+      const existing = await ProductAssignment.findById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Assignment not found",
+        });
+      }
       return res.status(400).json({
         success: false,
         message: "Product already returned",
       });
     }
 
-    // Update assignment
-    assignment.actual_return_date = new Date();
-    assignment.status = "returned";
-    assignment.condition_on_return = condition_on_return;
-    assignment.return_remarks = return_remarks;
-    assignment.current_value = current_value;
-    assignment.return_acknowledgment = {
-      acknowledged: true,
-      acknowledged_at: new Date(),
-      received_by: req.user.user_id,
-    };
-
     assignment.addHistory(
       "Product Returned",
-      req.user.user_id,
-      `Product returned in ${condition_on_return} condition`,
+      actorId,
+      `Product returned in ${condition_on_return || "good"} condition`,
       "in_use",
       "returned"
     );
 
     await assignment.save();
 
-    // Return quantity to item
-    const item = await Item.findById(assignment.item_id);
-    if (item) {
-      item.quantity += assignment.quantity;
-      await item.save();
-    }
+    // Atomically return quantity to item
+    const itemId = assignment.item_id?._id || assignment.item_id;
+    await applyAtomicItemQuantityDelta(itemId, assignment.quantity);
 
     await assignment.populate([
       { path: "employee_id", select: "username email role" },
@@ -481,9 +524,7 @@ exports.getAssignmentStats = async (req, res) => {
 // Delete assignment (admin only)
 exports.deleteAssignment = async (req, res) => {
   try {
-    const assignment = await ProductAssignment.findById(req.params.id).populate(
-      "item_id"
-    );
+    const assignment = await ProductAssignment.findByIdAndDelete(req.params.id);
 
     if (!assignment) {
       return res.status(404).json({
@@ -492,16 +533,11 @@ exports.deleteAssignment = async (req, res) => {
       });
     }
 
-    // If assignment is active, return quantity to item
+    // If assignment was active, atomically return quantity to item
     if (assignment.status === "assigned" || assignment.status === "in_use") {
-      const item = await Item.findById(assignment.item_id);
-      if (item) {
-        item.quantity += assignment.quantity;
-        await item.save();
-      }
+      const itemId = assignment.item_id?._id || assignment.item_id;
+      await applyAtomicItemQuantityDelta(itemId, assignment.quantity);
     }
-
-    await assignment.deleteOne();
 
     res.json({
       success: true,

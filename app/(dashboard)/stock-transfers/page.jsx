@@ -170,7 +170,7 @@ export default function StockTransfersPage() {
       const dataToSubmit = {
         ...formData,
         items: transformedItems,
-        created_by: user?.userId,
+        created_by: user?.user_id || user?._id,
       };
 
       if (formDialog === "new") {
@@ -324,7 +324,7 @@ export default function StockTransfersPage() {
         </div>
 
         {/* Stats Cards */}
-        <div className="grid gap-4 md:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6 md:gap-4">
           {["draft", "pending", "in_transit", "partially_received", "received", "cancelled"].map(
             (status) => (
               <Card key={status}>
