@@ -14,6 +14,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ShieldCheck, ArrowRight } from "lucide-react";
+import { InventoryMark } from "@/components/brand/inventory-logo";
 
 export default function RegisterPage() {
   const { isAuthenticated } = useAuth();
@@ -32,9 +33,7 @@ export default function RegisterPage() {
           <CardHeader className="space-y-2 border-b border-zinc-100 dark:border-zinc-800/80 pb-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-mono font-bold text-xs tracking-wider">
-                  IMS
-                </div>
+                <InventoryMark size={34} />
                 <div>
                   <CardTitle className="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
                     Create Operator Account

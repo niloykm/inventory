@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/sheet";
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { Sidebar } from "./sidebar";
+import { InventoryMark } from "@/components/brand/inventory-logo";
 import { toast } from "sonner";
 
 export function Header() {
@@ -79,9 +80,7 @@ export function Header() {
           href="/dashboard"
           className="flex items-center gap-2 shrink-0 md:hidden"
         >
-          <div className="hidden sm:flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-mono font-bold text-xs">
-            NI
-          </div>
+          <InventoryMark size={26} />
           <span className="text-xs font-bold uppercase tracking-tight text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
             Niloy Inventory
           </span>

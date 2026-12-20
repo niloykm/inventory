@@ -29,6 +29,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { InventoryMark } from "@/components/brand/inventory-logo";
 
 const primaryNavItems = [
   {
@@ -169,9 +170,7 @@ export function Sidebar({ className }) {
           href="/dashboard"
           className="flex items-center gap-2.5 overflow-hidden focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 rounded-md"
         >
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-bold font-mono text-xs">
-            IMS
-          </div>
+          <InventoryMark size={30} decorative={!collapsed} />
           {!collapsed && (
             <div className="min-w-0">
               <span className="block text-xs font-bold tracking-tight text-zinc-900 dark:text-zinc-100 uppercase truncate">
